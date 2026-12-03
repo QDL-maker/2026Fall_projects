@@ -1,28 +1,26 @@
 # loading the official uci air quality files
 # the csv is european style: ';' between fields, ',' for decimals
-# both file formats mark missing measurements with the code -200
-# we turn that -200 into real nan values and build one timestamp column
+# both formats mark missing measurements with the code -200
+# those details are defaults here, a caller can override any of them
 
 import os
 
 import numpy
 import pandas
 
-import air_quality_analysis.constants as constants
 
-
-def _read_raw_frame(file_path):
+def _read_raw_frame(file_path, sheet_name, csv_separator, csv_decimal_mark):
     # just read the file, no cleaning yet
     # raises valueerror if it is not a csv or xlsx file
     file_path_text = str(file_path)
     extension = os.path.splitext(file_path_text)[1].lower()
     if extension == ".xlsx":
-        return pandas.read_excel(file_path_text, sheet_name=constants.XLSX_SHEET_NAME)
+        return pandas.read_excel(file_path_text, sheet_name=sheet_name)
     elif extension == ".csv":
         return pandas.read_csv(
             file_path_text,
-            sep=constants.CSV_SEPARATOR,
-            decimal=constants.CSV_DECIMAL_MARK,
+            sep=csv_separator,
+            decimal=csv_decimal_mark,
         )
     else:
         raise ValueError("Unsupported file extension: {}".format(extension))
@@ -60,35 +58,40 @@ def _build_timestamp_series(data_frame):
     return timestamp_series
 
 
-def _convert_measurement_columns(data_frame):
+def _convert_measurement_columns(data_frame, missing_value_code):
     # everything except Date/Time/timestamp is a measurement
-    # make it numeric, then swap the -200 missing code for nan
+    # make it numeric, then swap the missing code for nan
     measurement_columns = []
     for column_name in data_frame.columns:
         if column_name != "Date" and column_name != "Time" and column_name != "timestamp":
             measurement_columns.append(column_name)
     for column_name in measurement_columns:
         numeric_series = pandas.to_numeric(data_frame[column_name], errors="coerce")
-        data_frame[column_name] = numeric_series.replace(
-            constants.MISSING_VALUE_CODE, numpy.nan
-        )
+        data_frame[column_name] = numeric_series.replace(missing_value_code, numpy.nan)
     return data_frame
 
 
-def load_air_quality(file_path):
+def load_air_quality(
+    file_path,
+    missing_value_code=-200,
+    sheet_name="AirQualityUCI",
+    csv_separator=";",
+    csv_decimal_mark=",",
+):
     # load one official file and return it cleaned up:
     #   - timestamp column added
-    #   - -200 gone (becomes nan)
+    #   - the missing code gone (becomes nan)
     #   - rows sorted by time, fresh row index
     #   - duplicate timestamps are rejected
-    # trailing blank rows / columns in the official files get dropped too
-    data_frame = _read_raw_frame(file_path)
+    # trailing blank rows / columns in the official files get dropped too.
+    # the keywords let a caller deal with a different file variant
+    data_frame = _read_raw_frame(file_path, sheet_name, csv_separator, csv_decimal_mark)
     data_frame = data_frame.dropna(axis=0, how="all")
     data_frame = data_frame.dropna(axis=1, how="all")
     data_frame = data_frame.copy()
     _check_required_columns(data_frame)
     data_frame["timestamp"] = _build_timestamp_series(data_frame)
-    data_frame = _convert_measurement_columns(data_frame)
+    data_frame = _convert_measurement_columns(data_frame, missing_value_code)
     data_frame = data_frame.sort_values("timestamp")
     data_frame = data_frame.reset_index(drop=True)
     if data_frame["timestamp"].duplicated().any():

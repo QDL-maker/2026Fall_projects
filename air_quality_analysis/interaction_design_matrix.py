@@ -4,7 +4,6 @@
 
 import pandas
 
-import air_quality_analysis.constants as constants
 from air_quality_analysis.standardization import standardize_series
 from air_quality_analysis.time_indicators import build_time_indicators
 
